@@ -1,3 +1,7 @@
+<img width="780" height="858" alt="screenshot-2026-08-24_18-55-20" src="https://github.com/user-attachments/assets/3f99236e-a9e0-4dcb-8d03-8e153595b6ed" />
+
+<img width="762" height="796" alt="screenshot-2026-08-24_19-54-00" src="https://github.com/user-attachments/assets/e58fc6a0-58f3-4e78-a014-6ebfecc31f1a" />
+
 # Bitcoin Pulse for Omarchy
 
 Bitcoin Pulse is a native Omarchy/Quickshell utility for monitoring the crypto
