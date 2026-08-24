@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "id": "e.bitcoin",
+  "name": "Bitcoin Pulse",
+  "version": "1.0.0",
+  "author": "Erkki Saaremets",
+  "license": "MIT",
+  "description": "Bitcoin price, 24-hour direction, and Crypto Fear & Greed",
+  "kinds": ["bar-widget"],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Bitcoin Pulse",
+    "description": "Bitcoin price, 24-hour direction, and Crypto Fear & Greed",
+    "category": "Info",
+    "defaultSection": "right",
+    "allowMultiple": false
+  }
+}
