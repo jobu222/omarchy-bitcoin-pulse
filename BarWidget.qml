@@ -27,6 +27,38 @@ BarWidget {
   readonly property bool opened: panelOpen
   readonly property bool popoutSwitchClosing: panel.popoutSwitchClosing
 
+  readonly property int maxResponseBytes: 16384
+  readonly property int maxCandles: 25
+  readonly property int maxExternalStringLength: 32
+
+  function isObject(value) {
+    return value !== null && typeof value === "object" && !Array.isArray(value)
+  }
+
+  function boundedNumber(value, minimum, maximum) {
+    if ((typeof value !== "number" && typeof value !== "string")
+        || (typeof value === "string" && (value.length === 0
+            || value.length > maxExternalStringLength
+            || !/^-?[0-9]+(?:\.[0-9]+)?$/.test(value))))
+      throw new Error("Invalid numeric value")
+
+    var number = Number(value)
+    if (!isFinite(number) || number < minimum || number > maximum)
+      throw new Error("Numeric value out of range")
+    return number
+  }
+
+  function boundedInteger(value, minimum, maximum) {
+    var number = boundedNumber(value, minimum, maximum)
+    if (Math.floor(number) !== number) throw new Error("Expected integer")
+    return number
+  }
+
+  function boundedString(value) {
+    if (typeof value !== "string") throw new Error("Expected string")
+    return value.slice(0, maxExternalStringLength)
+  }
+
   function compactPrice(value) {
     if (!isFinite(value) || value <= 0) return "—"
     if (value >= 1000) return "$" + (value / 1000).toFixed(1) + "K"
@@ -58,7 +90,7 @@ BarWidget {
     if (!chartProc.running) {
       var end = new Date()
       var start = new Date(end.getTime() - 24 * 60 * 60 * 1000)
-      chartProc.command = ["curl", "-fsS", "--max-time", "6",
+      chartProc.command = ["curl", "-fsS", "--max-time", "6", "--max-filesize", String(maxResponseBytes),
         "https://api.exchange.coinbase.com/products/BTC-USD/candles?granularity=3600&start="
           + encodeURIComponent(start.toISOString()) + "&end=" + encodeURIComponent(end.toISOString())]
       chartProc.running = true
@@ -79,16 +111,23 @@ BarWidget {
 
   Process {
     id: priceProc
-    command: ["curl", "-fsS", "--max-time", "6", "https://api.exchange.coinbase.com/products/BTC-USD/stats"]
+    command: ["curl", "-fsS", "--max-time", "6", "--max-filesize", String(root.maxResponseBytes),
+      "https://api.exchange.coinbase.com/products/BTC-USD/stats"]
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: {
         try {
           var report = JSON.parse(String(text || ""))
-          root.price = Number(report.last)
-          root.openPrice = Number(report.open)
-          root.highPrice = Number(report.high)
-          root.lowPrice = Number(report.low)
+          if (!root.isObject(report)) throw new Error("Expected price object")
+          var price = root.boundedNumber(report.last, 0.01, 1000000000)
+          var openPrice = root.boundedNumber(report.open, 0.01, 1000000000)
+          var highPrice = root.boundedNumber(report.high, 0.01, 1000000000)
+          var lowPrice = root.boundedNumber(report.low, 0.01, 1000000000)
+          if (lowPrice > highPrice) throw new Error("Invalid price range")
+          root.price = price
+          root.openPrice = openPrice
+          root.highPrice = highPrice
+          root.lowPrice = lowPrice
           root.updatedAt = new Date()
           root.errorText = ""
         } catch (e) {
@@ -103,15 +142,27 @@ BarWidget {
 
   Process {
     id: sentimentProc
-    command: ["curl", "-fsS", "--max-time", "6", "https://api.alternative.me/fng/?limit=2&format=json"]
+    command: ["curl", "-fsS", "--max-time", "6", "--max-filesize", String(root.maxResponseBytes),
+      "https://api.alternative.me/fng/?limit=2&format=json"]
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: {
         try {
           var report = JSON.parse(String(text || ""))
-          root.fearGreed = Number(report.data[0].value)
-          root.fearGreedLabel = String(report.data[0].value_classification)
-          root.previousFearGreed = report.data.length > 1 ? Number(report.data[1].value) : -1
+          if (!root.isObject(report) || !Array.isArray(report.data)
+              || report.data.length < 1 || report.data.length > 2
+              || !root.isObject(report.data[0]))
+            throw new Error("Expected sentiment data")
+          var fearGreed = root.boundedInteger(report.data[0].value, 0, 100)
+          var fearGreedLabel = root.boundedString(report.data[0].value_classification)
+          var previousFearGreed = -1
+          if (report.data.length === 2) {
+            if (!root.isObject(report.data[1])) throw new Error("Expected previous sentiment data")
+            previousFearGreed = root.boundedInteger(report.data[1].value, 0, 100)
+          }
+          root.fearGreed = fearGreed
+          root.fearGreedLabel = fearGreedLabel
+          root.previousFearGreed = previousFearGreed
           root.updatedAt = new Date()
         } catch (e) {
           if (!root.errorText) root.errorText = "Fear & Greed is temporarily unavailable"
@@ -127,8 +178,25 @@ BarWidget {
       onStreamFinished: {
         try {
           var report = JSON.parse(String(text || ""))
-          report.sort(function(a, b) { return Number(a[0]) - Number(b[0]) })
-          root.candles = report.map(function(candle) { return Number(candle[4]) })
+          if (!Array.isArray(report) || report.length < 2 || report.length > root.maxCandles)
+            throw new Error("Expected bounded candle array")
+          var candles = report.map(function(candle) {
+            if (!Array.isArray(candle) || candle.length !== 6)
+              throw new Error("Invalid candle")
+            var low = root.boundedNumber(candle[1], 0.01, 1000000000)
+            var high = root.boundedNumber(candle[2], 0.01, 1000000000)
+            var open = root.boundedNumber(candle[3], 0.01, 1000000000)
+            var close = root.boundedNumber(candle[4], 0.01, 1000000000)
+            root.boundedNumber(candle[5], 0, 1000000000)
+            if (low > high || open < low || open > high || close < low || close > high)
+              throw new Error("Invalid candle range")
+            return {
+              timestamp: root.boundedInteger(candle[0], 0, 4102444800),
+              close: close
+            }
+          })
+          candles.sort(function(a, b) { return a.timestamp - b.timestamp })
+          root.candles = candles.map(function(candle) { return candle.close })
         } catch (e) {
           if (!root.errorText) root.errorText = "Price history is temporarily unavailable"
         }
@@ -374,6 +442,7 @@ BarWidget {
             }
             Text {
               text: root.fearGreed >= 0 ? root.fearGreed + " · " + root.fearGreedLabel : "—"
+              textFormat: Text.PlainText
               color: root.sentimentColor(root.fearGreed)
               font.family: root.bar ? root.bar.fontFamily : Style.font.family
               font.pixelSize: Style.font.title
